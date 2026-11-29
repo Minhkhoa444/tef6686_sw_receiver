@@ -7,14 +7,14 @@ static uint16_t input_freq = 0;
 static uint16_t fm_freq = 9100;
 static uint16_t am_freq = 610;
 static uint8_t is_mono = 1;
-static uint16_t scan_freq_list[211];
-static uint8_t scan_mem_idx = 0;
-static uint8_t scan_stations_found = 0;
+static uint16_t scan_fm_freq_list[211];
+static uint8_t scan_fm_mem_idx = 0;
+static uint8_t scan_fm_stations_found = 0;
+static uint16_t scan_mw_freq_list[133];
+static uint8_t scan_mw_mem_idx = 0;
+static uint8_t scan_mw_stations_found = 0;
 static char scan_interrupted_key = '\0';
-static int16_t rssi_threshold = 25;     //  dBuV
-static uint16_t usn_threshold = 27;     //  %
-static uint16_t wam_threshold = 23;     //  %
-static int16_t offset_threshold = 10;   //  kHz
+static uint8_t backlight_status = 1;
 
 typedef enum state_t {
     DISPLAY_MODE,
@@ -23,6 +23,50 @@ typedef enum state_t {
 } state_t;
 
 static state_t current_state = DISPLAY_MODE;
+
+typedef struct scan_config_t {
+    uint16_t min_freq;
+    uint16_t max_freq;
+    uint16_t step;
+    uint8_t num_of_channels;
+    int16_t rssi_threshold;
+    uint16_t usn_threshold;     // Noise in AM mode
+    uint16_t wam_threshold;     // Co-channel in AM mode, either 0 or 1
+    int16_t offset_threshold;
+} scan_config_t;
+
+static scan_config_t scan_config_fm = {
+    .min_freq = 8700,
+    .max_freq = 10800,
+    .step = 10,             // 211 channels
+    .num_of_channels = 211,
+    .rssi_threshold = 25,   // dBuV
+    .usn_threshold = 27,    // %
+    .wam_threshold = 23,    // %
+    .offset_threshold = 10  // kHz
+};
+
+static scan_config_t scan_config_lw = {
+    .min_freq = 144,
+    .max_freq = 288,
+    .step = 9,              // 17 channels
+    .num_of_channels = 17,
+    .rssi_threshold = 35,   // dBuV
+    .usn_threshold = 100,   // %
+    .wam_threshold = 2,     // No co-channel rejection
+    .offset_threshold = 10  // kHz
+};
+
+static scan_config_t scan_config_mw = {
+    .min_freq = 522,
+    .max_freq = 1710,
+    .step = 9,              // 133 channels
+    .num_of_channels = 133,
+    .rssi_threshold = 30,   // dBuV
+    .usn_threshold = 100,   // %
+    .wam_threshold = 2,     // No co-channel rejection
+    .offset_threshold = 10  // kHz
+};
 
 QueueHandle_t keypad_queue = NULL;
 
@@ -60,20 +104,39 @@ static void scan_mode_display_update(void) {
     lcd_clear();
     vTaskDelay(pdMS_TO_TICKS(3));
     lcd_goto(0, 0);
-    if(scan_stations_found == 0) {
+    if(
+        (rx_mode == FM_MODE && scan_fm_stations_found == 0) ||
+        (rx_mode == AM_MODE && scan_mw_stations_found == 0)
+    ) {
         lcd_print("IDX 0/0");
     }
     else {
-        sprintf(buffer, "IDX %u/%u", scan_mem_idx + 1, scan_stations_found);
+        if(rx_mode == FM_MODE) {
+            sprintf(buffer, "IDX %u/%u", scan_fm_mem_idx + 1, scan_fm_stations_found);
+        }
+        else if(rx_mode == AM_MODE) {
+            sprintf(buffer, "IDX %u/%u", scan_mw_mem_idx + 1, scan_mw_stations_found);
+        }
         lcd_print(buffer);
     }
-    uint16_t mem_freq = scan_freq_list[scan_mem_idx];
+    uint16_t mem_freq = 0; 
+    if(rx_mode == FM_MODE) {
+        mem_freq = scan_fm_freq_list[scan_fm_mem_idx];
+    }
+    else if(rx_mode == AM_MODE) {
+        mem_freq = scan_mw_freq_list[scan_mw_mem_idx];
+    }
     lcd_goto(0, 1);
     if(mem_freq == 0) {
         lcd_print("EMPTY");
     }
     else {
-        sprintf(buffer, "%u.%u MHz", mem_freq / 100, mem_freq % 100);
+        if(rx_mode == FM_MODE) {
+            sprintf(buffer, "%u.%u MHz", mem_freq / 100, mem_freq % 100);
+        }
+        else if(rx_mode == AM_MODE) {
+            sprintf(buffer, "%u kHz", mem_freq);
+        }
         lcd_print(buffer);
     }
 }
@@ -98,13 +161,24 @@ static uint8_t is_in_am_range(const uint16_t freq) {
     return is_in_lw_range(freq) || is_in_mw_range(freq) || is_in_sw_range(freq);
 }
 
-static void fm_scan(void) {
-    scan_mem_idx = 0;
-    scan_stations_found = 0;
-    for(uint8_t i = 0; i < 211; i = i + 1) {
-        scan_freq_list[i] = 0;
+static void radio_scan(const scan_config_t *scan_config) {
+    if(rx_mode == FM_MODE) {
+        scan_fm_mem_idx = 0;
+        scan_fm_stations_found = 0;
     }
-    for(uint16_t scan_freq = 8700; scan_freq <= 10800; scan_freq = scan_freq + 10) {
+    else if(rx_mode == AM_MODE) {
+        scan_mw_mem_idx = 0;
+        scan_mw_stations_found = 0;
+    }
+    for(uint8_t i = 0; i < scan_config->num_of_channels; i = i + 1) {
+        if(rx_mode == FM_MODE) {
+            scan_fm_freq_list[i] = 0;
+        }
+        else if(rx_mode == AM_MODE) {
+            scan_mw_freq_list[i] = 0;
+        }
+    }
+    for(uint16_t scan_freq = scan_config->min_freq; scan_freq <= scan_config->max_freq; scan_freq += scan_config->step) {
         tef6686_set_freq(scan_freq);
         vTaskDelay(pdMS_TO_TICKS(50));
         int16_t rssi;
@@ -112,15 +186,37 @@ static void fm_scan(void) {
         uint16_t wam;
         int16_t offset;
         tef6686_get_signal_quality(&rssi, &usn, &wam, &offset);
-        if(rssi >= rssi_threshold && usn < usn_threshold && wam < wam_threshold && offset < offset_threshold) {
-            scan_freq_list[scan_mem_idx] = scan_freq;
-            scan_stations_found += 1;
-            scan_mem_idx += 1;
+        if(
+            rssi >= scan_config->rssi_threshold &&
+            usn < scan_config->usn_threshold &&
+            wam < scan_config->wam_threshold &&
+            offset < scan_config->offset_threshold
+        ) {
+            if(rx_mode == FM_MODE) {
+                scan_fm_freq_list[scan_fm_mem_idx] = scan_freq;
+                scan_fm_stations_found += 1;
+                scan_fm_mem_idx += 1;
+            }
+            else if(rx_mode == AM_MODE) {
+                scan_mw_freq_list[scan_mw_mem_idx] = scan_freq;
+                scan_mw_stations_found += 1;
+                scan_mw_mem_idx += 1;
+            }
         }
         if(xQueueReceive(keypad_queue, &scan_interrupted_key, 0) == pdPASS) {
             return;
         }
     }
+}
+
+static uint8_t handle_global_event(const char key) {
+    // For global event that process key without caring about current mode
+    if(key == '#') {
+        backlight_status = !backlight_status;
+        lcd_set_backlight(backlight_status);
+        return 1;
+    }
+    return 0;
 }
 
 static void display_mode(const char key) {
@@ -133,11 +229,20 @@ static void display_mode(const char key) {
         current_state = INPUT_MODE;
     }
     else if(key == '*') {
+        lcd_clear();
+        vTaskDelay(pdMS_TO_TICKS(3));
+        lcd_goto(0, 0);
         if(rx_mode == FM_MODE) {
-            scan_mem_idx = 0;
-            scan_mode_display_update();
-            current_state = SCAN_MODE;
+            scan_fm_mem_idx = 0;
+            lcd_print("FM Scan!");
         }
+        else if(rx_mode == AM_MODE) {
+            scan_mw_mem_idx = 0;
+            lcd_print("MW Scan!");
+        }
+        vTaskDelay(pdMS_TO_TICKS(500));
+        scan_mode_display_update();
+        current_state = SCAN_MODE;
     }
     else if(key == 'A') {
         if(rx_mode == FM_MODE) {
@@ -267,26 +372,52 @@ static void input_mode(const char key) {
 
 static void scan_mode(const char key) {
     if(key == 'C') {        //      Next memory location
-        if(scan_stations_found > 0) {
-            if(scan_mem_idx + 1 < scan_stations_found) {
-                scan_mem_idx += 1;
+        if(rx_mode == FM_MODE) {
+            if(scan_fm_stations_found > 0) {
+                if(scan_fm_mem_idx + 1 < scan_fm_stations_found) {
+                    scan_fm_mem_idx += 1;
+                }
+                else {
+                    scan_fm_mem_idx = 0;
+                }
+                tef6686_set_freq(scan_fm_freq_list[scan_fm_mem_idx]);
             }
-            else {
-                scan_mem_idx = 0;
+        }
+        else if(rx_mode == AM_MODE) {
+            if(scan_mw_stations_found > 0) {
+                if(scan_mw_mem_idx + 1 < scan_mw_stations_found) {
+                    scan_mw_mem_idx += 1;
+                }
+                else {
+                    scan_mw_mem_idx = 0;
+                }
+                tef6686_set_freq(scan_mw_freq_list[scan_mw_mem_idx]);
             }
-            tef6686_set_freq(scan_freq_list[scan_mem_idx]);
         }
         scan_mode_display_update();
     }
     else if(key == 'D') {   //      Previous memory location
-        if(scan_stations_found > 0) {
-            if(scan_mem_idx > 0) {
-                scan_mem_idx -= 1;
+        if(rx_mode == FM_MODE) {
+            if(scan_fm_stations_found > 0) {
+                if(scan_fm_mem_idx > 0) {
+                    scan_fm_mem_idx -= 1;
+                }
+                else {
+                    scan_fm_mem_idx = scan_fm_stations_found - 1;
+                }
+                tef6686_set_freq(scan_fm_freq_list[scan_fm_mem_idx]);
             }
-            else {
-                scan_mem_idx = scan_stations_found - 1;
+        }
+        else if(rx_mode == AM_MODE) {
+            if(scan_mw_stations_found > 0) {
+                if(scan_mw_mem_idx > 0) {
+                    scan_mw_mem_idx -= 1;
+                }
+                else {
+                    scan_mw_mem_idx = scan_mw_stations_found - 1;
+                }
+                tef6686_set_freq(scan_mw_freq_list[scan_mw_mem_idx]);
             }
-            tef6686_set_freq(scan_freq_list[scan_mem_idx]);
         }
         scan_mode_display_update();
     }
@@ -295,16 +426,30 @@ static void scan_mode(const char key) {
         vTaskDelay(pdMS_TO_TICKS(3));
         lcd_goto(0, 0);
         lcd_print("Scanning...");
-        fm_scan();
+        if(rx_mode == FM_MODE) {
+            radio_scan(&scan_config_fm);
+        }
+        else if(rx_mode == AM_MODE) {
+            radio_scan(&scan_config_mw);
+        }
         lcd_clear();
         vTaskDelay(pdMS_TO_TICKS(3));
         lcd_goto(0, 0);
         lcd_print("Scan finished");
         vTaskDelay(pdMS_TO_TICKS(500));
-        scan_mem_idx = 0;
-        if(scan_freq_list[0] != 0) {
-            fm_freq = scan_freq_list[scan_mem_idx];
-            tef6686_set_freq(fm_freq);
+        if(rx_mode == FM_MODE) {
+            scan_fm_mem_idx = 0;
+            if(scan_fm_freq_list[0] != 0) {
+                fm_freq = scan_fm_freq_list[scan_fm_mem_idx];
+                tef6686_set_freq(fm_freq);
+            }
+        }
+        else if(rx_mode == AM_MODE) {
+            scan_mw_mem_idx = 0;
+            if(scan_mw_freq_list[0] != 0) {
+                am_freq = scan_mw_freq_list[scan_mw_mem_idx];
+                tef6686_set_freq(am_freq);
+            }
         }
         scan_mode_display_update();
         if(scan_interrupted_key != '\0') {
@@ -313,16 +458,31 @@ static void scan_mode(const char key) {
         }
     }
     else if(key == 'B') {   //      Set current freq in memory to DISPLAY_MODE
-        if(scan_stations_found > 0) {
-            fm_freq = scan_freq_list[scan_mem_idx];
+        if(rx_mode == FM_MODE) {
+            if(scan_fm_stations_found > 0) {
+                fm_freq = scan_fm_freq_list[scan_fm_mem_idx];
+            }
+            tef6686_set_freq(fm_freq);
+            fm_radio_display_update();
         }
-        tef6686_set_freq(fm_freq);
-        fm_radio_display_update();
+        else if(rx_mode == AM_MODE) {
+            if(scan_mw_stations_found > 0) {
+                am_freq = scan_mw_freq_list[scan_mw_mem_idx];
+            }
+            tef6686_set_freq(am_freq);
+            am_radio_display_update();
+        }
         current_state = DISPLAY_MODE;
     }
     else if(key == '*') {   //      Exit scan mode
-        tef6686_set_freq(fm_freq);
-        fm_radio_display_update();
+        if(rx_mode == FM_MODE) {
+            tef6686_set_freq(fm_freq);
+            fm_radio_display_update();
+        }
+        else if(rx_mode == AM_MODE) {
+            tef6686_set_freq(am_freq);
+            am_radio_display_update();
+        }
         current_state = DISPLAY_MODE;
     }
 }
@@ -337,15 +497,16 @@ void tasks_init(I2C_HandleTypeDef *radio_I2Cx, I2C_HandleTypeDef *lcd_I2Cx, GPIO
     tef6686_set_mute(0);
     tef6686_set_mono();
     is_mono = 1;
-    for(uint8_t i = 0; i < 211; i = i + 1) {
-        scan_freq_list[i] = 0;
+    for(uint8_t i = 0; i < scan_config_fm.num_of_channels; i = i + 1) {
+        scan_fm_freq_list[i] = 0;
+    }
+    for(uint8_t i = 0; i < scan_config_mw.num_of_channels; i = i + 1) {
+        scan_mw_freq_list[i] = 0;
     }
     HAL_Delay(43);
     rx_mode = FM_MODE;
     current_state = DISPLAY_MODE;
     lcd_init(lcd_I2Cx, lcd_addr);
-    lcd_clear();
-    HAL_Delay(3);
 }
 
 void keypad_task(void *pvParameters) {
@@ -380,18 +541,20 @@ void fsm_task(void *pvParameters) {
     char key = '\0';
     while(1) {
         if(xQueueReceive(keypad_queue, &key, 0) == pdPASS) {
-            switch(current_state) {
-                case DISPLAY_MODE:
-                    display_mode(key);
-                    break;
-                case INPUT_MODE:
-                    input_mode(key);
-                    break;
-                case SCAN_MODE:
-                    scan_mode(key);
-                    break;
-                default:
-                    break;
+            if(!handle_global_event(key)) {
+                switch(current_state) {
+                    case DISPLAY_MODE:
+                        display_mode(key);
+                        break;
+                    case INPUT_MODE:
+                        input_mode(key);
+                        break;
+                    case SCAN_MODE:
+                        scan_mode(key);
+                        break;
+                    default:
+                        break;
+                }
             }
         }
         vTaskDelay(pdMS_TO_TICKS(50));

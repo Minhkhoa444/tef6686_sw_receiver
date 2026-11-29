@@ -7,6 +7,8 @@
 
 void lcd_init(I2C_HandleTypeDef *I2Cx, uint8_t dev_addr);
 
+void lcd_set_backlight(uint8_t status);
+
 void lcd_clear(void);
 
 void lcd_goto(uint8_t x, uint8_t y);

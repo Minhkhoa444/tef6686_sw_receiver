@@ -1,23 +1,24 @@
 #include "lcd.h"
 
 static uint8_t dev_addr = 0x00;
+static uint8_t backlight_value = 0x08;  // 0x00 backlight off 0x08 backlight on
 static I2C_HandleTypeDef *i2c_handle;
 
 static void lcd_send_cmd(uint8_t command) {
     uint8_t cmd[4];
-    cmd[0] = (command & 0xF0) | 0x0C;
-    cmd[1] = (command & 0xF0) | 0x08;
-    cmd[2] = ((command << 4) & 0xF0) | 0x0C;
-    cmd[3] = ((command << 4) & 0xF0) | 0x08;
+    cmd[0] = (command & 0xF0) | 0x04 | backlight_value;
+    cmd[1] = (command & 0xF0) | 0x00 | backlight_value;
+    cmd[2] = ((command << 4) & 0xF0) | 0x04 | backlight_value;
+    cmd[3] = ((command << 4) & 0xF0) | 0x00 | backlight_value;
     i2c_write(i2c_handle, dev_addr, cmd, 4);
 }
 
 static void lcd_send_data(uint8_t data) {
     uint8_t cmd[4];
-    cmd[0] = (data & 0xF0) | 0x0D;
-    cmd[1] = (data & 0xF0) | 0x09;
-    cmd[2] = ((data << 4) & 0xF0) | 0x0D;
-    cmd[3] = ((data << 4) & 0xF0) | 0x09;
+    cmd[0] = (data & 0xF0) | 0x05 | backlight_value;
+    cmd[1] = (data & 0xF0) | 0x01 | backlight_value;
+    cmd[2] = ((data << 4) & 0xF0) | 0x05 | backlight_value;
+    cmd[3] = ((data << 4) & 0xF0) | 0x01 | backlight_value;
     i2c_write(i2c_handle, dev_addr, cmd, 4);
 }
 
@@ -43,6 +44,16 @@ void lcd_init(I2C_HandleTypeDef *I2Cx, uint8_t addr) {
     lcd_send_cmd(0x06);
     HAL_Delay(1);
     lcd_send_cmd(0x0C);
+}
+
+void lcd_set_backlight(uint8_t status) {
+    if(status) {
+        backlight_value = 0x08;
+    }
+    else {
+        backlight_value = 0x00;
+    }
+    i2c_write(i2c_handle, dev_addr, &backlight_value, 1);
 }
 
 void lcd_clear(void) {

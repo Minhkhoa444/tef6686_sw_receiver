@@ -177,14 +177,13 @@ void tef6686_init(I2C_HandleTypeDef *I2Cx, uint8_t addr) {
     dev_addr = addr;
     i2c_handle = I2Cx;
     uint8_t cmd[11];
-    //uint8_t rec[2];
-    //cmd[0] = APPL;
-    //cmd[1] = Get_Operation_Status;
-    //cmd[2] = 0x01;
-    //i2c_write(i2c_handle, dev_addr, cmd, 3);
-    //i2c_read(i2c_handle, dev_addr, rec, 2);
-    //if(rec[1] != 0x00 && rec[1] != 0x01) {
-    //    return; //  Radio already powered up
+    //if(HAL_RTCEx_BKUPRead(&hrtc, RTC_BKP_DR0) == 0x6686) {
+    //    return;   // TEF6686 already powered up
+    //}
+    //else {
+    //    HAL_PWR_EnableBkUpAccess();
+    //    HAL_RTCEx_BKUPWrite(&hrtc, RTC_BKP_DR0, 0x6686);
+    //    // Actually move this to the end of the code
     //}
     tef6686_power_up();
     cmd[0] = FM_RADIO;
