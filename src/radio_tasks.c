@@ -275,22 +275,20 @@ static void display_mode(const char key) {
         lcd_print("               ");
         lcd_goto(0, 1);
         lcd_print("                ");
+        lcd_goto(1, 0); // Return to 1, 0 after screen clear
         input_freq = (uint16_t )key - '0';
         current_state = INPUT_MODE;
     }
     else if(key == '*') {
         lcd_goto(0, 0);
         if(rx_mode == FM_MODE) {
-            scan_fm_mem_idx = 0;
             lcd_print("FM Scan!        ");
         }
         else if(rx_mode == AM_MODE) {
             if(!scan_is_mw) {
-                scan_lw_mem_idx = 0;
                 lcd_print("LW Scan!        ");
             }
             else {
-                scan_mw_mem_idx = 0;
                 lcd_print("MW Scan!        ");
             }
         }
@@ -512,7 +510,12 @@ static void scan_mode(const char key) {
             radio_scan(&scan_config_fm);
         }
         else if(rx_mode == AM_MODE) {
-            radio_scan(&scan_config_mw);
+            if(!scan_is_mw) {
+                radio_scan(&scan_config_lw);
+            }
+            else {
+                radio_scan(&scan_config_mw);
+            }
         }
         lcd_goto(0, 0);
         lcd_print("Scan finished   ");
