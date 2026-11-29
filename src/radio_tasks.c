@@ -71,52 +71,62 @@ static scan_config_t scan_config_mw = {
 QueueHandle_t keypad_queue = NULL;
 
 static void fm_radio_display_update(void) {
-    char buffer[20];
-    lcd_clear();
-    vTaskDelay(pdMS_TO_TICKS(3));
+    char buffer[17];
     lcd_goto(0, 0);
-    sprintf(buffer, "%u.%u MHz", fm_freq / 100, fm_freq % 100);
+    int len = sprintf(buffer, "%u.%u MHz", fm_freq / 100, fm_freq % 100);
+    while(len < 16) {
+        buffer[len] = ' ';
+        len = len + 1;
+    }
+    buffer[16] = '\0';
     lcd_print(buffer);
     lcd_goto(0, 1);
-    lcd_print("FM MODE");
+    lcd_print("FM MODE  ");
     lcd_goto(9, 1);
     if(is_mono) {
-        lcd_print("MONO");
+        lcd_print("MONO   ");
     }
     else {
-        lcd_print("STEREO");
+        lcd_print("STEREO ");
     }
 }
 
 static void am_radio_display_update(void) {
-    char buffer[20];
-    lcd_clear();
-    vTaskDelay(pdMS_TO_TICKS(3));
+    char buffer[17];
     lcd_goto(0, 0);
-    sprintf(buffer, "%u kHz", am_freq);
+    int len = sprintf(buffer, "%u kHz", am_freq);
+    while(len < 16) {
+        buffer[len] = ' ';
+        len = len + 1;
+    }
+    buffer[16] = '\0';
     lcd_print(buffer);
     lcd_goto(0, 1);
-    lcd_print("AM MODE");
+    lcd_print("AM MODE         ");
 }
 
 static void scan_mode_display_update(void) {
-    char buffer[20];
-    lcd_clear();
-    vTaskDelay(pdMS_TO_TICKS(3));
+    char buffer[17];
     lcd_goto(0, 0);
+    int len = 0;
     if(
         (rx_mode == FM_MODE && scan_fm_stations_found == 0) ||
         (rx_mode == AM_MODE && scan_mw_stations_found == 0)
     ) {
-        lcd_print("IDX 0/0");
+        lcd_print("IDX 0/0         ");
     }
     else {
         if(rx_mode == FM_MODE) {
-            sprintf(buffer, "IDX %u/%u", scan_fm_mem_idx + 1, scan_fm_stations_found);
+            len = sprintf(buffer, "IDX %u/%u", scan_fm_mem_idx + 1, scan_fm_stations_found);
         }
         else if(rx_mode == AM_MODE) {
-            sprintf(buffer, "IDX %u/%u", scan_mw_mem_idx + 1, scan_mw_stations_found);
+            len = sprintf(buffer, "IDX %u/%u", scan_mw_mem_idx + 1, scan_mw_stations_found);
         }
+        while(len < 16) {
+            buffer[len] = ' ';
+            len = len + 1;
+        }
+        buffer[16] = '\0';
         lcd_print(buffer);
     }
     uint16_t mem_freq = 0; 
@@ -128,15 +138,20 @@ static void scan_mode_display_update(void) {
     }
     lcd_goto(0, 1);
     if(mem_freq == 0) {
-        lcd_print("EMPTY");
+        lcd_print("EMPTY           ");
     }
     else {
         if(rx_mode == FM_MODE) {
-            sprintf(buffer, "%u.%u MHz", mem_freq / 100, mem_freq % 100);
+            len = sprintf(buffer, "%u.%u MHz", mem_freq / 100, mem_freq % 100);
         }
         else if(rx_mode == AM_MODE) {
-            sprintf(buffer, "%u kHz", mem_freq);
+            len = sprintf(buffer, "%u kHz", mem_freq);
         }
+        while(len < 16) {
+            buffer[len] = ' ';
+            len = len + 1;
+        }
+        buffer[16] = '\0';
         lcd_print(buffer);
     }
 }
@@ -221,25 +236,27 @@ static uint8_t handle_global_event(const char key) {
 
 static void display_mode(const char key) {
     if(key >= '0' && key <= '9') {
-        lcd_clear();
-        vTaskDelay(pdMS_TO_TICKS(3));
         lcd_goto(0, 0);
         lcd_print_char(key);
+        lcd_goto(1, 0);
+        lcd_print("               ");
+        lcd_goto(0, 1);
+        lcd_print("                ");
         input_freq = (uint16_t )key - '0';
         current_state = INPUT_MODE;
     }
     else if(key == '*') {
-        lcd_clear();
-        vTaskDelay(pdMS_TO_TICKS(3));
         lcd_goto(0, 0);
         if(rx_mode == FM_MODE) {
             scan_fm_mem_idx = 0;
-            lcd_print("FM Scan!");
+            lcd_print("FM Scan!        ");
         }
         else if(rx_mode == AM_MODE) {
             scan_mw_mem_idx = 0;
-            lcd_print("MW Scan!");
+            lcd_print("MW Scan!        ");
         }
+        lcd_goto(0, 1);
+        lcd_print("                ");
         vTaskDelay(pdMS_TO_TICKS(500));
         scan_mode_display_update();
         current_state = SCAN_MODE;
@@ -422,20 +439,20 @@ static void scan_mode(const char key) {
         scan_mode_display_update();
     }
     else if(key == 'A') {   //      Start scan
-        lcd_clear();
-        vTaskDelay(pdMS_TO_TICKS(3));
         lcd_goto(0, 0);
-        lcd_print("Scanning...");
+        lcd_print("Scanning...     ");
+        lcd_goto(0, 1);
+        lcd_print("                ");
         if(rx_mode == FM_MODE) {
             radio_scan(&scan_config_fm);
         }
         else if(rx_mode == AM_MODE) {
             radio_scan(&scan_config_mw);
         }
-        lcd_clear();
-        vTaskDelay(pdMS_TO_TICKS(3));
         lcd_goto(0, 0);
-        lcd_print("Scan finished");
+        lcd_print("Scan finished   ");
+        lcd_goto(0, 1);
+        lcd_print("                ");
         vTaskDelay(pdMS_TO_TICKS(500));
         if(rx_mode == FM_MODE) {
             scan_fm_mem_idx = 0;
