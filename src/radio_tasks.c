@@ -7,9 +7,13 @@ static uint16_t input_freq = 0;
 static uint16_t fm_freq = 9100;
 static uint16_t am_freq = 610;
 static uint8_t is_mono = 1;
+static uint8_t scan_is_mw = 1;
 static uint16_t scan_fm_freq_list[211];
 static uint8_t scan_fm_mem_idx = 0;
 static uint8_t scan_fm_stations_found = 0;
+static uint16_t scan_lw_freq_list[17];
+static uint8_t scan_lw_mem_idx = 0;
+static uint8_t scan_lw_stations_found = 0;
 static uint16_t scan_mw_freq_list[133];
 static uint8_t scan_mw_mem_idx = 0;
 static uint8_t scan_mw_stations_found = 0;
@@ -111,7 +115,8 @@ static void scan_mode_display_update(void) {
     int len = 0;
     if(
         (rx_mode == FM_MODE && scan_fm_stations_found == 0) ||
-        (rx_mode == AM_MODE && scan_mw_stations_found == 0)
+        (rx_mode == AM_MODE && scan_lw_stations_found == 0 && !scan_is_mw) ||
+        (rx_mode == AM_MODE && scan_mw_stations_found == 0 && scan_is_mw)
     ) {
         lcd_print("IDX 0/0         ");
     }
@@ -120,7 +125,12 @@ static void scan_mode_display_update(void) {
             len = sprintf(buffer, "IDX %u/%u", scan_fm_mem_idx + 1, scan_fm_stations_found);
         }
         else if(rx_mode == AM_MODE) {
-            len = sprintf(buffer, "IDX %u/%u", scan_mw_mem_idx + 1, scan_mw_stations_found);
+            if(!scan_is_mw) {
+                len = sprintf(buffer, "IDX %u/%u", scan_lw_mem_idx + 1, scan_lw_stations_found);
+            }
+            else {
+                len = sprintf(buffer, "IDX %u/%u", scan_mw_mem_idx + 1, scan_mw_stations_found);
+            }
         }
         while(len < 16) {
             buffer[len] = ' ';
@@ -134,7 +144,12 @@ static void scan_mode_display_update(void) {
         mem_freq = scan_fm_freq_list[scan_fm_mem_idx];
     }
     else if(rx_mode == AM_MODE) {
-        mem_freq = scan_mw_freq_list[scan_mw_mem_idx];
+        if(!scan_is_mw) {
+            mem_freq = scan_lw_freq_list[scan_lw_mem_idx];
+        }
+        else {
+            mem_freq = scan_mw_freq_list[scan_mw_mem_idx];
+        }
     }
     lcd_goto(0, 1);
     if(mem_freq == 0) {
@@ -182,15 +197,26 @@ static void radio_scan(const scan_config_t *scan_config) {
         scan_fm_stations_found = 0;
     }
     else if(rx_mode == AM_MODE) {
-        scan_mw_mem_idx = 0;
-        scan_mw_stations_found = 0;
+        if(!scan_is_mw) {
+            scan_lw_mem_idx = 0;
+            scan_lw_stations_found = 0;
+        }
+        else {
+            scan_mw_mem_idx = 0;
+            scan_mw_stations_found = 0;
+        }
     }
     for(uint8_t i = 0; i < scan_config->num_of_channels; i = i + 1) {
         if(rx_mode == FM_MODE) {
             scan_fm_freq_list[i] = 0;
         }
         else if(rx_mode == AM_MODE) {
-            scan_mw_freq_list[i] = 0;
+            if(!scan_is_mw) {
+                scan_lw_freq_list[i] = 0;
+            }
+            else {
+                scan_mw_freq_list[i] = 0;
+            }
         }
     }
     for(uint16_t scan_freq = scan_config->min_freq; scan_freq <= scan_config->max_freq; scan_freq += scan_config->step) {
@@ -213,9 +239,16 @@ static void radio_scan(const scan_config_t *scan_config) {
                 scan_fm_mem_idx += 1;
             }
             else if(rx_mode == AM_MODE) {
-                scan_mw_freq_list[scan_mw_mem_idx] = scan_freq;
-                scan_mw_stations_found += 1;
-                scan_mw_mem_idx += 1;
+                if(!scan_is_mw) {
+                    scan_lw_freq_list[scan_lw_mem_idx] = scan_freq;
+                    scan_lw_stations_found += 1;
+                    scan_lw_mem_idx += 1;
+                }
+                else {
+                    scan_mw_freq_list[scan_mw_mem_idx] = scan_freq;
+                    scan_mw_stations_found += 1;
+                    scan_mw_mem_idx += 1;
+                }
             }
         }
         if(xQueueReceive(keypad_queue, &scan_interrupted_key, 0) == pdPASS) {
@@ -252,8 +285,14 @@ static void display_mode(const char key) {
             lcd_print("FM Scan!        ");
         }
         else if(rx_mode == AM_MODE) {
-            scan_mw_mem_idx = 0;
-            lcd_print("MW Scan!        ");
+            if(!scan_is_mw) {
+                scan_lw_mem_idx = 0;
+                lcd_print("LW Scan!        ");
+            }
+            else {
+                scan_mw_mem_idx = 0;
+                lcd_print("MW Scan!        ");
+            }
         }
         lcd_goto(0, 1);
         lcd_print("                ");
@@ -401,14 +440,27 @@ static void scan_mode(const char key) {
             }
         }
         else if(rx_mode == AM_MODE) {
-            if(scan_mw_stations_found > 0) {
-                if(scan_mw_mem_idx + 1 < scan_mw_stations_found) {
-                    scan_mw_mem_idx += 1;
+            if(!scan_is_mw) {
+                if(scan_lw_stations_found > 0) {
+                    if(scan_lw_mem_idx + 1 < scan_lw_stations_found) {
+                        scan_lw_mem_idx += 1;
+                    }
+                    else {
+                        scan_lw_mem_idx = 0;
+                    }
+                    tef6686_set_freq(scan_lw_freq_list[scan_lw_mem_idx]);
                 }
-                else {
-                    scan_mw_mem_idx = 0;
+            }
+            else {
+                if(scan_mw_stations_found > 0) {
+                    if(scan_mw_mem_idx + 1 < scan_mw_stations_found) {
+                        scan_mw_mem_idx += 1;
+                    }
+                    else {
+                        scan_mw_mem_idx = 0;
+                    }
+                    tef6686_set_freq(scan_mw_freq_list[scan_mw_mem_idx]);
                 }
-                tef6686_set_freq(scan_mw_freq_list[scan_mw_mem_idx]);
             }
         }
         scan_mode_display_update();
@@ -426,14 +478,27 @@ static void scan_mode(const char key) {
             }
         }
         else if(rx_mode == AM_MODE) {
-            if(scan_mw_stations_found > 0) {
-                if(scan_mw_mem_idx > 0) {
-                    scan_mw_mem_idx -= 1;
+            if(!scan_is_mw) {
+                if(scan_lw_stations_found > 0) {
+                    if(scan_lw_mem_idx > 0) {
+                        scan_lw_mem_idx -= 1;
+                    }
+                    else {
+                        scan_lw_mem_idx = scan_lw_stations_found - 1;
+                    }
+                    tef6686_set_freq(scan_lw_freq_list[scan_lw_mem_idx]);
                 }
-                else {
-                    scan_mw_mem_idx = scan_mw_stations_found - 1;
+            }
+            else {
+                if(scan_mw_stations_found > 0) {
+                    if(scan_mw_mem_idx > 0) {
+                        scan_mw_mem_idx -= 1;
+                    }
+                    else {
+                        scan_mw_mem_idx = scan_mw_stations_found - 1;
+                    }
+                    tef6686_set_freq(scan_mw_freq_list[scan_mw_mem_idx]);
                 }
-                tef6686_set_freq(scan_mw_freq_list[scan_mw_mem_idx]);
             }
         }
         scan_mode_display_update();
@@ -462,11 +527,19 @@ static void scan_mode(const char key) {
             }
         }
         else if(rx_mode == AM_MODE) {
-            scan_mw_mem_idx = 0;
-            if(scan_mw_freq_list[0] != 0) {
-                am_freq = scan_mw_freq_list[scan_mw_mem_idx];
-                tef6686_set_freq(am_freq);
+            if(!scan_is_mw) {
+                scan_lw_mem_idx = 0;
+                if(scan_lw_freq_list[0] != 0) {
+                    am_freq = scan_lw_freq_list[scan_lw_mem_idx];
+                }
             }
+            else {
+                scan_mw_mem_idx = 0;
+                if(scan_mw_freq_list[0] != 0) {
+                    am_freq = scan_mw_freq_list[scan_mw_mem_idx];
+                }
+            }
+            tef6686_set_freq(am_freq);
         }
         scan_mode_display_update();
         if(scan_interrupted_key != '\0') {
@@ -483,13 +556,26 @@ static void scan_mode(const char key) {
             fm_radio_display_update();
         }
         else if(rx_mode == AM_MODE) {
-            if(scan_mw_stations_found > 0) {
-                am_freq = scan_mw_freq_list[scan_mw_mem_idx];
+            if(!scan_is_mw) {
+                if(scan_lw_stations_found > 0) {
+                    am_freq = scan_lw_freq_list[scan_lw_mem_idx];
+                }
+            }
+            else {
+                if(scan_mw_stations_found > 0) {
+                    am_freq = scan_mw_freq_list[scan_mw_mem_idx];
+                }
             }
             tef6686_set_freq(am_freq);
             am_radio_display_update();
         }
         current_state = DISPLAY_MODE;
+    }
+    else if(key == '0') {   //      In AM mode, this will toggle between MW or LW scan
+        if(rx_mode == AM_MODE) {
+            // The sequence is Start -> A (Enter AM) -> * -> 0 -> * -> * -> LW scan
+            scan_is_mw = !scan_is_mw;
+        }
     }
     else if(key == '*') {   //      Exit scan mode
         if(rx_mode == FM_MODE) {
@@ -516,6 +602,9 @@ void tasks_init(I2C_HandleTypeDef *radio_I2Cx, I2C_HandleTypeDef *lcd_I2Cx, GPIO
     is_mono = 1;
     for(uint8_t i = 0; i < scan_config_fm.num_of_channels; i = i + 1) {
         scan_fm_freq_list[i] = 0;
+    }
+    for(uint8_t i = 0; i < scan_config_lw.num_of_channels; i = i + 1) {
+        scan_lw_freq_list[i] = 0;
     }
     for(uint8_t i = 0; i < scan_config_mw.num_of_channels; i = i + 1) {
         scan_mw_freq_list[i] = 0;
